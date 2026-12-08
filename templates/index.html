@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SecureCert Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="page-header">
+    <div class="container">
+      <h1>SecureCert Analyzer</h1>
+      <p class="subtitle">
+        Automated SSL/TLS Certificate Validation and Security Analysis System for inspecting HTTPS endpoints, verifying trust and hostnames, and reviewing connection parameters.
+      </p>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="card input-card" aria-labelledby="scan-heading">
+      <h2 id="scan-heading">Domain Certificate Check</h2>
+      <form method="POST" action="/" class="domain-form">
+        <div class="form-group">
+          <label for="domain-input">Website Domain or URL</label>
+          <input
+            id="domain-input"
+            type="text"
+            name="domain"
+            value="{{ submitted_domain or '' }}"
+            placeholder="e.g., example.com or https://example.com:8443"
+            autocomplete="off"
+            required
+          />
+        </div>
+        <button type="submit" class="btn-submit">Analyze Certificate</button>
+      </form>
+
+      {% if form_error %}
+      <div class="alert alert-error" role="alert">
+        <strong>Input Error:</strong> {{ form_error }}
+      </div>
+      {% endif %}
+    </section>
+
+    {% if report %}
+    {% set status_val = report.get('status') %}
+    {% set severity_val = report.get('severity') %}
+
+    <section class="card report-card severity-{{ severity_val or 'info' }}" aria-labelledby="report-heading">
+      <div class="report-header">
+        <div>
+          <h2 id="report-heading">Security Analysis Report</h2>
+          <p class="target-meta">
+            Target:
+            <strong>{{ report.get('domain') or report.get('raw_input') or 'N/A' }}</strong>
+            {% if report.get('port') is not none %}
+            <span>(Port {{ report.get('port') }})</span>
+            {% endif %}
+          </p>
+        </div>
+        <div class="status-badge status-{{ status_val or 'unknown' }}">
+          {% if status_val == 'valid' %}
+            VALID
+          {% elif status_val == 'expired' %}
+            EXPIRED
+          {% elif status_val == 'not_yet_valid' %}
+            NOT YET VALID
+          {% elif status_val == 'hostname_mismatch' %}
+            HOSTNAME MISMATCH
+          {% elif status_val == 'self_signed' %}
+            SELF-SIGNED
+          {% elif status_val == 'untrusted' %}
+            UNTRUSTED
+          {% elif status_val == 'error' %}
+            ERROR
+          {% else %}
+            {{ (status_val or 'UNKNOWN') | replace('_', ' ') | upper }}
+          {% endif %}
+        </div>
+      </div>
+
+      {% if report.get('error_message') %}
+      <div class="alert alert-error" role="alert">
+        {% if report.get('error_type') %}
+        <strong>{{ report.get('error_type') | replace('_', ' ') | title }}:</strong>
+        {% endif %}
+        {{ report.get('error_message') }}
+      </div>
+      {% endif %}
+
+      <div class="grid-two">
+        <article class="sub-card" aria-labelledby="cert-heading">
+          <h3 id="cert-heading">Certificate Details</h3>
+          {% set cert = report.get('certificate') or {} %}
+          <dl class="details-list">
+            <div>
+              <dt>Subject</dt>
+              <dd>{{ cert.get('subject') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Issuer</dt>
+              <dd>{{ cert.get('issuer') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Valid From (UTC)</dt>
+              <dd>{{ cert.get('valid_from') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Valid Until (UTC)</dt>
+              <dd>{{ cert.get('valid_until') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Days Remaining</dt>
+              <dd>
+                {% if cert.get('days_remaining') is not none %}
+                  {{ cert.get('days_remaining') }} day(s)
+                {% else %}
+                  Not available
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Expired</dt>
+              <dd>
+                {% if cert.get('is_expired') is true %}
+                  Yes
+                {% elif cert.get('is_expired') is false %}
+                  No
+                {% else %}
+                  Unknown
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Not Yet Valid</dt>
+              <dd>
+                {% if cert.get('is_not_yet_valid') is true %}
+                  Yes
+                {% elif cert.get('is_not_yet_valid') is false %}
+                  No
+                {% else %}
+                  Unknown
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Public Key</dt>
+              <dd>
+                {% set pub = cert.get('public_key') %}
+                {% if pub and pub is mapping %}
+                  {{ pub.get('algorithm') or 'Unknown' }}
+                  {% if pub.get('key_size_bits') is not none %}
+                    ({{ pub.get('key_size_bits') }} bits)
+                  {% endif %}
+                  {% if pub.get('curve') %}
+                    - {{ pub.get('curve') }}
+                  {% endif %}
+                {% else %}
+                  Not available
+                {% endif %}
+              </dd>
+            </div>
+            <div>
+              <dt>Subject Alternative Names (SAN)</dt>
+              <dd>
+                {% set san_list = cert.get('san') %}
+                {% if san_list and san_list | length > 0 %}
+                  <ul class="san-list">
+                    {% for entry in san_list %}
+                    <li>{{ entry }}</li>
+                    {% endfor %}
+                  </ul>
+                {% else %}
+                  None listed or not available
+                {% endif %}
+              </dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="sub-card" aria-labelledby="tls-heading">
+          <h3 id="tls-heading">TLS Connection &amp; Checks</h3>
+          {% set tls_info = report.get('tls') or {} %}
+          <dl class="details-list">
+            <div>
+              <dt>TLS Protocol Version</dt>
+              <dd>{{ tls_info.get('protocol_version') or 'Not negotiated' }}</dd>
+            </div>
+            <div>
+              <dt>Cipher Suite</dt>
+              <dd>{{ tls_info.get('cipher_name') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Cipher Protocol</dt>
+              <dd>{{ tls_info.get('cipher_protocol') or 'Not available' }}</dd>
+            </div>
+            <div>
+              <dt>Cipher Strength</dt>
+              <dd>
+                {% if tls_info.get('cipher_bits') is not none %}
+                  {{ tls_info.get('cipher_bits') }} bits
+                {% else %}
+                  Not available
+                {% endif %}
+              </dd>
+            </div>
+          </dl>
+
+          {% set checks = report.get('checks') or {} %}
+          <h4 class="sub-subheading">Verification Checks</h4>
+          <ul class="checks-list">
+            {% set check_items = [
+              ('Input Valid', checks.get('input_valid')),
+              ('TCP Reachable', checks.get('tcp_reachable')),
+              ('Certificate Trusted', checks.get('certificate_trusted')),
+              ('Hostname Matched', checks.get('hostname_matched')),
+              ('Not Expired', checks.get('not_expired')),
+              ('Within Validity Period', checks.get('within_validity_period'))
+            ] %}
+            {% for label, val in check_items %}
+            <li class="check-row">
+              <span>{{ label }}</span>
+              {% if val is true %}
+                <span class="badge-check pass">PASS</span>
+              {% elif val is false %}
+                <span class="badge-check fail">FAIL</span>
+              {% else %}
+                <span class="badge-check unknown">UNKNOWN</span>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        </article>
+      </div>
+
+      {% set inspected = report.get('inspected_metadata') %}
+      {% if inspected and inspected is mapping %}
+      <article class="sub-card diagnostic-card" aria-labelledby="diag-heading">
+        <h3 id="diag-heading">Unverified Diagnostic Inspection</h3>
+        {% if inspected.get('inspection_note') %}
+        <p class="diagnostic-note">{{ inspected.get('inspection_note') }}</p>
+        {% endif %}
+        {% set diag_cert = inspected.get('certificate') or {} %}
+        {% set diag_tls = inspected.get('tls') or {} %}
+        <dl class="details-list compact-list">
+          <div>
+            <dt>Trusted Status</dt>
+            <dd>Untrusted (Diagnostic Only)</dd>
+          </div>
+          <div>
+            <dt>Subject</dt>
+            <dd>{{ diag_cert.get('subject') or 'Not available' }}</dd>
+          </div>
+          <div>
+            <dt>Issuer</dt>
+            <dd>{{ diag_cert.get('issuer') or 'Not available' }}</dd>
+          </div>
+          <div>
+            <dt>Valid From / Until (UTC)</dt>
+            <dd>
+              {{ diag_cert.get('valid_from') or 'N/A' }} &rarr; {{ diag_cert.get('valid_until') or 'N/A' }}
+            </dd>
+          </div>
+          <div>
+            <dt>TLS / Cipher (Unverified)</dt>
+            <dd>
+              {{ diag_tls.get('protocol_version') or 'N/A' }} / {{ diag_tls.get('cipher_name') or 'N/A' }}
+            </dd>
+          </div>
+        </dl>
+      </article>
+      {% endif %}
+
+      <div class="grid-two findings-grid">
+        <article class="sub-card" aria-labelledby="warnings-heading">
+          <h3 id="warnings-heading">Warnings</h3>
+          {% set warnings_list = report.get('warnings') %}
+          {% if warnings_list and warnings_list | length > 0 %}
+            <ul class="findings-list warning-list">
+              {% for item in warnings_list %}
+              <li>{{ item }}</li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="empty-note">No warnings reported.</p>
+          {% endif %}
+        </article>
+
+        <article class="sub-card" aria-labelledby="recs-heading">
+          <h3 id="recs-heading">Recommendations</h3>
+          {% set recs_list = report.get('recommendations') %}
+          {% if recs_list and recs_list | length > 0 %}
+            <ul class="findings-list rec-list">
+              {% for rec in recs_list %}
+              <li>{{ rec }}</li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="empty-note">No recommendations available.</p>
+          {% endif %}
+        </article>
+      </div>
+
+      {% if report.get('security_notice') %}
+      <aside class="security-disclaimer" role="note">
+        <strong>Security Notice:</strong> {{ report.get('security_notice') }}
+      </aside>
+      {% endif %}
+    </section>
+    {% endif %}
+  </main>
+
+  <footer class="page-footer">
+    <div class="container">
+      <p>
+        Disclaimer: A valid SSL/TLS certificate verifies encrypted transport and server identity at connection time; it does not guarantee that a website is completely safe or free from security risks.
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
